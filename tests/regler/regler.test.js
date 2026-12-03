@@ -425,6 +425,13 @@ test('udbetalinger: kun sjakbejsen skriver, alle medlemmer læser, og felterne v
   await assertSucceeds(deleteDoc(doc(ven(), 'teams/t1/udbetalinger/u1')));
 });
 
+test('udbetalinger: sjakbejsen kan betale et tidligere medlem ud, men ikke en fremmed', async () => {
+  // Lønoversigten viser tidligere medlemmer med åbent beløb; de skal kunne afregnes.
+  await medTeam({ medlemmer: ['ven'], navne: { ven: 'Ven', tre: 'Tre' }, sjakbejs: 'ven' });
+  await assertSucceeds(setDoc(doc(ven(), 'teams/t1/udbetalinger/u1'), udb('tre')));
+  await assertFails(setDoc(doc(ven(), 'teams/t1/udbetalinger/u2'), udb('admin')));
+});
+
 test('udbetalinger: findes ikke under Mig', async () => {
   await assertFails(setDoc(doc(ven(), 'brugere/ven/udbetalinger/u1'), udb('ven')));
   await assertFails(getDocs(collection(ven(), 'brugere/ven/udbetalinger')));

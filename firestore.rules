@@ -358,7 +358,9 @@ service cloud.firestore {
         allow create, update: if sjakbejs()
           && felter(['person', 'dato', 'beloeb', 'note'], ['person', 'dato', 'beloeb', 'note'])
           && request.resource.data.person is string
+          // Medlem, tidligere medlem (står stadig i navne) eller uændret ved rettelse.
           && (request.resource.data.person in team().medlemmer
+            || request.resource.data.person in team().navne
             || (resource != null && request.resource.data.person == resource.data.person))
           && request.resource.data.dato is string
           && request.resource.data.dato.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
