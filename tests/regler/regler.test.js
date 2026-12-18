@@ -425,6 +425,32 @@ test('udbetalinger: kun sjakbejsen skriver, alle medlemmer læser, og felterne v
   await assertSucceeds(deleteDoc(doc(ven(), 'teams/t1/udbetalinger/u1')));
 });
 
+test('udbetalinger: sjakbejsen kan betale et tidligere medlem ud, men ikke en fremmed', async () => {
+  // Lønoversigten viser tidligere medlemmer med åbent beløb; de skal kunne afregnes.
+  await medTeam({ medlemmer: ['ven'], navne: { ven: 'Ven', tre: 'Tre' }, sjakbejs: 'ven' });
+  await assertSucceeds(setDoc(doc(ven(), 'teams/t1/udbetalinger/u1'), udb('tre')));
+  await assertFails(setDoc(doc(ven(), 'teams/t1/udbetalinger/u2'), udb('admin')));
+});
+
+test('sjakbejs i ét team har ingen adgang til et andet teams løn og udbetalinger', async () => {
+  // ven er sjakbejs i t1; t2 er tres team, hvor ven ikke er medlem.
+  await medTeam({ medlemmer: ['ven', 'tre'], navne: { ven: 'Ven', tre: 'Tre' }, sjakbejs: 'ven' });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'teams/t2'), { navn: 'Andet', medlemmer: ['tre'], navne: { tre: 'Tre' }, inviterede: [], oprettet: new Date(), sjakbejs: 'tre', loen: {} });
+    await setDoc(doc(db, 'teams/t2/udbetalinger/u1'), udb('tre'));
+  });
+  const tre = som('tre', 'tre@x.dk');
+  await assertSucceeds(getDoc(doc(tre, 'teams/t2/udbetalinger/u1')));
+  await assertFails(getDoc(doc(ven(), 'teams/t2')));
+  await assertFails(getDoc(doc(ven(), 'teams/t2/udbetalinger/u1')));
+  await assertFails(getDocs(collection(ven(), 'teams/t2/udbetalinger')));
+  await assertFails(setDoc(doc(ven(), 'teams/t2/udbetalinger/u2'), udb('tre')));
+  await assertFails(deleteDoc(doc(ven(), 'teams/t2/udbetalinger/u1')));
+  await assertFails(updateDoc(doc(ven(), 'teams/t2'), { loen: { tre: [{ fra: '2026-11-01', kr: 1 }] } }));
+  await assertFails(updateDoc(doc(ven(), 'teams/t2'), { sjakbejs: 'ven' }));
+});
+
 test('udbetalinger: findes ikke under Mig', async () => {
   await assertFails(setDoc(doc(ven(), 'brugere/ven/udbetalinger/u1'), udb('ven')));
   await assertFails(getDocs(collection(ven(), 'brugere/ven/udbetalinger')));
