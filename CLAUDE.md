@@ -36,7 +36,7 @@ cd push && npx wrangler dev --port 8787    # workeren lokalt (kræver push/.dev.
 | Firestore og synk | `firebase.js`, `firebase-config.js` (offentlig med vilje), `sky.js`, `store.js`, `team.js` |
 | Kvitteringer | `billede.js`, `kvittering.js` → workerens `push/src/kvittering.js` (Gemini) |
 | Push | `push.js`, `pushkoe.js`, `push-config.js` → `push/src/` (`index.js`, `send.js`, `token.js`, `team.js`) |
-| Sjakbejs, timeløn, udbetalinger og lønkortet (beregning i `core.js`: `loenOversigt`, `daekningsbidrag`) | `loen.js` |
+| Sjakbejs, udbetalinger og lønkortet (beregning i `core.js`: `loenOversigt`) | `loen.js` |
 | Markering af det, der venter, på tværs af teams | `markering.js` (lytter pr. team, tal på »Mig ▾«, kort på Tid, tal på appens ikon) |
 | Sikkerhedsregler | `firestore.rules` (tests i `tests/regler/`) |
 | Offline og opdatering | `sw.js` (`FILER`) |
@@ -91,9 +91,10 @@ cd push && npx wrangler dev --port 8787    # workeren lokalt (kræver push/.dev.
 - **Tid for en anden** venter på personens godkendelse og tæller ikke i
   saldoen før.
 - **Løn til teamet** (Nikolaj 2026-11-23, spec `docs/superpowers/specs/2026-11-23-sjakbejs-design.md`):
-  fast timeløn pr. person med gyldig-fra-dato (`team.loen`), regnet på den rundede tid fra
-  `dagsTider`. Intet skjules for almindelige medlemmer. Kun `team.sjakbejs` må ændre `loen` og
-  skrive `teams/{id}/udbetalinger` — samlingen findes kun i teams (`TEAM_SAMLINGER` i `sky.js`),
+  lønnen er kundens timepris 1:1 uden moms (Nikolaj 2026-12-18, erstatter fast timeløn pr. person),
+  dvs. registreringens `timepris` × den rundede tid fra `dagsTider`. `team.loen` bruges ikke
+  længere (reglerne tillader stadig feltet). Intet skjules for almindelige medlemmer. Kun
+  `team.sjakbejs` må skrive `teams/{id}/udbetalinger` — samlingen findes kun i teams (`TEAM_SAMLINGER` i `sky.js`),
   og en afvist lytter på den giver en tom liste i stedet for »ude af teamet«.
 - **Lønudbetaling** (Nikolaj 2026-12-18): penge går altid kunde → sjakbejs → medarbejder, så
   `loenOversigt` trækker ikke kontanter fra, og i teams taster kun sjakbejsen kontanter. Udlæg
