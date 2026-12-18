@@ -385,7 +385,7 @@ dialog.ark.traekkes { transition: none; }
 dialog.ark:has(~ dialog.ark[open]:not(.lukker)) { transform: scale(0.94) translateY(-10px); filter: brightness(0.92); }
 .greb { position: sticky; top: 0; z-index: 2; height: 0; display: flex; justify-content: center; }
 .greb::before { content: ''; width: 36px; height: 5px; margin-top: 6px; border-radius: 3px; background: var(--linje); }
-.ark-indhold { padding: 8px 16px calc(var(--bund) + 20px); display: grid; gap: 12px; }
+.ark-indhold { padding: 8px 16px calc(var(--bund) + 20px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .ark-indhold > form { display: grid; gap: 12px; }
 .ark-indhold .knapper { margin-top: 4px; }
 .ark-top {

@@ -315,6 +315,40 @@ export function loenOversigt(team, registreringer, poster, udbetalinger, tilOgMe
     .filter((p) => medlem.has(p.person) || Math.abs(p.tilGode) >= 0.005);
 }
 
+// Detaljer bag én kundes linje i lønnen: personens godkendte tid for kunden dag for dag og
+// personens udlæg på kunden. Pr. dag { dag, registreringer, faktisk, afrunding, rundet, kr },
+// hvor hver registrering er { r, ms (faktisk), tillaeg, sats, kr }. Oprundingen er den samme
+// som i loenOversigt (dagsTider); den ligger på dagens sidste registrering. Ældste dag først.
+export function loenDetaljer(registreringer, poster, person, kundeId, tilOgMed = null) {
+  const med = (dag) => !tilOgMed || dag <= tilOgMed;
+  const regs = registreringer.filter((r) => r.person === person && r.kundeId === kundeId && med(dayKey(new Date(r.start))));
+  const tider = dagsTider(regs);
+  const dage = new Map();
+  let msAfventer = 0;
+  for (const r of [...regs].sort((a, b) => new Date(a.start) - new Date(b.start))) {
+    if (r.afventer) { msAfventer += tider.get(r); continue; }
+    const dag = dayKey(new Date(r.start));
+    if (!dage.has(dag)) dage.set(dag, { dag, registreringer: [], faktisk: 0, afrunding: 0, rundet: 0, kr: 0 });
+    const d = dage.get(dag);
+    const ms = durationMs(r);
+    const rundet = tider.get(r);
+    const kr = (rundet / TIME_MS) * r.timepris;
+    d.registreringer.push({ r, ms, tillaeg: rundet - ms, sats: r.timepris, kr });
+    d.faktisk += ms;
+    d.afrunding += rundet - ms;
+    d.rundet += rundet;
+    d.kr += kr;
+  }
+  const udlaeg = godkendte(poster)
+    .filter((x) => x.person === person && x.kundeId === kundeId && (x.type === 'udgift' || x.type === 'braendstof') && med(x.dato))
+    .sort((a, b) => (a.dato < b.dato ? -1 : a.dato > b.dato ? 1 : 0));
+  const liste = [...dage.values()];
+  const sum = (l, f) => l.reduce((n, x) => n + f(x), 0);
+  const kr = sum(liste, (d) => d.kr);
+  const udlaegKr = sum(udlaeg, (x) => x.beloeb);
+  return { dage: liste, faktisk: sum(liste, (d) => d.faktisk), afrunding: sum(liste, (d) => d.afrunding), rundet: sum(liste, (d) => d.rundet), kr, udlaeg, udlaegKr, iAlt: kr + udlaegKr, msAfventer };
+}
+
 export function formatDuration(ms) {
   const minutter = Math.floor(Math.max(0, ms) / 60000);
   const t = Math.floor(minutter / 60);

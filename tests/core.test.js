@@ -1251,3 +1251,52 @@ test('forskel skriver og sletter udbetalinger, og Mig uden feltet giver ingen op
   assert.deepEqual(forskelL({ udbetalinger: [u] }, { udbetalinger: [] }), [{ type: 'slet', samling: 'udbetalinger', id: 'u1' }]);
   assert.deepEqual(forskelL({ kunder: [] }, { kunder: [] }), []);
 });
+
+// --- Detaljer bag en kundes linje i lønnen ------------------------------------------
+
+import { loenDetaljer } from '../core.js';
+
+test('loenDetaljer: dag for dag med faktisk tid, afrunding, rundet tid og beløb; kun personens egne', () => {
+  const regs = [
+    lReg('r1', 'a', '2026-11-03T08:00:00', '2026-11-03T08:50:00'),
+    lReg('r2', 'a', '2026-11-03T09:00:00', '2026-11-03T09:13:00', { timepris: 700 }),
+    lReg('r3', 'a', '2026-11-04T08:00:00', '2026-11-04T09:00:00'),
+    lReg('r4', 'b', '2026-11-03T08:00:00', '2026-11-03T09:00:00'),
+    lReg('r5', 'a', '2026-11-03T10:00:00', '2026-11-03T11:00:00', { kundeId: 'k2' }),
+    lReg('r6', 'a', '2026-11-05T08:00:00', '2026-11-05T08:10:00', { afventer: true, oprettetAf: 'b' }),
+  ];
+  const poster = [
+    { id: 'p1', kundeId: 'k1', type: 'braendstof', dato: '2026-11-04', beloeb: 50, note: '', person: 'a' },
+    { id: 'p2', kundeId: 'k1', type: 'udgift', dato: '2026-11-03', beloeb: 100, note: 'Skruer', person: 'a' },
+    { id: 'p3', kundeId: 'k1', type: 'kontant', dato: '2026-11-03', beloeb: 30, note: '', person: 'a' },
+    { id: 'p4', kundeId: 'k1', type: 'udgift', dato: '2026-11-03', beloeb: 70, note: '', person: 'b' },
+    { id: 'p5', kundeId: 'k2', type: 'udgift', dato: '2026-11-03', beloeb: 20, note: '', person: 'a' },
+    { id: 'p6', kundeId: 'k1', type: 'udgift', dato: '2026-11-05', beloeb: 9, note: '', person: 'a', afventer: true, oprettetAf: 'b' },
+  ];
+  const d = loenDetaljer(regs, poster, 'a', 'k1');
+  assert.deepEqual(d.dage.map((x) => x.dag), ['2026-11-03', '2026-11-04']);
+  const [d1, d2] = d.dage;
+  assert.deepEqual(d1.registreringer.map((x) => [x.r.id, x.ms / 60000, x.tillaeg / 60000, x.sats]), [['r1', 50, 0, 500], ['r2', 13, 12, 700]]);
+  assert.equal(d1.faktisk, 63 * 60000);
+  assert.equal(d1.afrunding, 12 * 60000);
+  assert.equal(d1.rundet, 75 * 60000);
+  assert.equal(Math.round(d1.kr * 100) / 100, Math.round(((50 / 60) * 500 + (25 / 60) * 700) * 100) / 100);
+  assert.equal(d2.kr, 500);
+  assert.deepEqual(d.udlaeg.map((x) => x.id), ['p2', 'p1']);
+  assert.equal(d.udlaegKr, 150);
+  assert.equal(d.msAfventer, 15 * 60000);
+  assert.equal(d.rundet, 135 * 60000);
+  assert.equal(d.iAlt, d.kr + 150);
+});
+
+test('loenDetaljer stemmer med loenOversigt for hver kunde (Nikolajs tid)', () => {
+  const regs = nikolajsTid.map(([dag, fra, til, kundeId, timepris], i) =>
+    ({ ...lReg(`n${i}`, 'n', `${dag}T${fra}`, `${dag}T${til}`), kundeId, timepris }));
+  const [n] = loenOversigt({ medlemmer: ['n'] }, regs, [], []);
+  for (const kundeId of ['c', 'm', 'g', 'a']) {
+    const d = loenDetaljer(regs, [], 'n', kundeId);
+    const linjer = n.linjer.filter((l) => l.kundeId === kundeId);
+    assert.equal(Math.round(d.kr * 100), Math.round(linjer.reduce((s, l) => s + l.kr, 0) * 100), kundeId);
+    assert.equal(d.rundet, linjer.reduce((s, l) => s + l.ms, 0), kundeId);
+  }
+});
