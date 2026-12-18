@@ -195,6 +195,14 @@ test('send: afvist-tekst og url uden vis', async () => {
   });
 });
 
+test('send: udbetaling fortæller, at sjakbejsen har udbetalt løn', async () => {
+  const { handler, lager, kald } = opsaet();
+  lager.set('uid:ven', JSON.stringify([abo('https://p/ven')]));
+  const res = await handler(forespoergsel('/send', { ...gyldigSend, slags: 'udbetaling', antal: 1 }));
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse(kald[0].payload).body, 'Mig har udbetalt løn til dig. Tryk for at se den.');
+});
+
 test('send: 404/410 fjerner abonnementet, andre fejl beholder det', async () => {
   const { handler, lager } = opsaet({
     status: { 'https://p/a': 201, 'https://p/b': 410, 'https://p/c': 500 },

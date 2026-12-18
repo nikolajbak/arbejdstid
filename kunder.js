@@ -82,7 +82,7 @@ function betaling(kundeId, saldo) {
 // --- Listen -----------------------------------------------------------------------
 
 function kundeListe() {
-  const alle = new Set([...t.state.kunder.filter((k) => !k.arkiveret).map((k) => k.id), ...t.state.registreringer.map((r) => r.kundeId), ...t.state.poster.map((p) => p.kundeId)]);
+  const alle = new Set([...t.state.kunder.filter((k) => !k.arkiveret).map((k) => k.id), ...t.state.registreringer.map((r) => r.kundeId), ...t.state.poster.filter((p) => p.kundeId).map((p) => p.kundeId)]);
   const kunder = [...alle].map((id) => ({ id, navn: navnPaaKunde(id), o: kundeOversigt(id, godkendte(t.state.registreringer), godkendte(t.state.poster), t.state.opgavetyper, t.state.kunder) }))
     // Arkiverede og slettede kunder vises kun, mens der er noget udestående.
     .filter((k) => (kundePaa(k.id) && !kundePaa(k.id).arkiveret) || Math.abs(k.o.saldo) >= 0.005);

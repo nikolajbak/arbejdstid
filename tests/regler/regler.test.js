@@ -294,6 +294,8 @@ test('poster: person skal være medlem og findes ikke på betalinger', async () 
   await assertSucceeds(setDoc(doc(ven(), 'teams/t1/poster/p2'), tPost({ person: 'tre', afventer: true, oprettetAf: 'ven' })));
   await assertFails(setDoc(doc(ven(), 'teams/t1/poster/p3'), tPost({ person: 'tre' })));
   await assertFails(setDoc(doc(ven(), 'teams/t1/poster/p4'), tPost({ person: 'admin', afventer: true, oprettetAf: 'ven' })));
+  // Et udlæg til teamet (fx udstyr) har ingen kunde.
+  await assertSucceeds(setDoc(doc(ven(), 'teams/t1/poster/p9'), tPost({ person: 'ven', kundeId: '' })));
   await assertFails(setDoc(doc(ven(), 'teams/t1/poster/p8'), tPost({ person: null, afventer: true, oprettetAf: 'ven' })));
   await assertFails(setDoc(doc(ven(), 'teams/t1/poster/p5'), tPost({ type: 'betaling', person: 'ven' })));
   await assertSucceeds(setDoc(doc(ven(), 'teams/t1/poster/p6'), tPost({ type: 'betaling' })));
@@ -392,9 +394,16 @@ test('sjakbejs: kun sjakbejsen giver rollen videre eller fjerner den', async () 
   await assertSucceeds(updateDoc(doc(ven(), 'teams/t1'), { sjakbejs: null }));
 });
 
-test('sjakbejs: er sjakbejsen fjernet fra teamet, kan et andet medlem udpege en ny', async () => {
+test('sjakbejs: et andet medlem kan ikke fjerne sjakbejsen fra teamet og overtage rollen', async () => {
   await medTeam({ medlemmer: ['ven', 'tre'], navne: { ven: 'Ven', tre: 'Tre' }, sjakbejs: 'tre' });
-  await assertSucceeds(updateDoc(doc(ven(), 'teams/t1'), { medlemmer: arrayRemove('tre') }));
+  await assertFails(updateDoc(doc(ven(), 'teams/t1'), { medlemmer: arrayRemove('tre') }));
+});
+
+test('sjakbejs: forlader sjakbejsen selv teamet, kan et andet medlem udpege en ny', async () => {
+  await medTeam({ medlemmer: ['ven', 'tre', 'fire'], navne: { ven: 'Ven', tre: 'Tre', fire: 'Fire' }, sjakbejs: 'tre' });
+  // Andre medlemmer kan stadig fjernes af alle.
+  await assertSucceeds(updateDoc(doc(ven(), 'teams/t1'), { medlemmer: arrayRemove('fire') }));
+  await assertSucceeds(updateDoc(doc(tre(), 'teams/t1'), { medlemmer: arrayRemove('tre') }));
   await assertSucceeds(updateDoc(doc(ven(), 'teams/t1'), { sjakbejs: 'ven' }));
 });
 
@@ -421,6 +430,10 @@ test('udbetalinger: kun sjakbejsen skriver, alle medlemmer læser, og felterne v
   await assertFails(setDoc(doc(ven(), 'teams/t1/udbetalinger/u2'), { ...udb(), beloeb: 0 }));
   await assertFails(setDoc(doc(ven(), 'teams/t1/udbetalinger/u3'), udb('admin')));
   await assertFails(setDoc(doc(ven(), 'teams/t1/udbetalinger/u4'), { ...udb(), ekstra: 1 }));
+  await assertSucceeds(setDoc(doc(ven(), 'teams/t1/udbetalinger/u5'), { ...udb(), tilOgMed: '2026-11-30' }));
+  await assertFails(setDoc(doc(ven(), 'teams/t1/udbetalinger/u6'), { ...udb(), tilOgMed: '30-11-2026' }));
+  // Sjakbejsen kan udbetale løn til sig selv.
+  await assertSucceeds(setDoc(doc(ven(), 'teams/t1/udbetalinger/u7'), udb('ven')));
   await assertFails(getDoc(doc(admin(), 'teams/t1/udbetalinger/u1')));
   await assertSucceeds(deleteDoc(doc(ven(), 'teams/t1/udbetalinger/u1')));
 });

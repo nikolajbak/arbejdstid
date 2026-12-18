@@ -95,6 +95,11 @@ cd push && npx wrangler dev --port 8787    # workeren lokalt (kræver push/.dev.
   `dagsTider`. Intet skjules for almindelige medlemmer. Kun `team.sjakbejs` må ændre `loen` og
   skrive `teams/{id}/udbetalinger` — samlingen findes kun i teams (`TEAM_SAMLINGER` i `sky.js`),
   og en afvist lytter på den giver en tom liste i stedet for »ude af teamet«.
+- **Lønudbetaling** (Nikolaj 2026-12-18): penge går altid kunde → sjakbejs → medarbejder, så
+  `loenOversigt` trækker ikke kontanter fra, og i teams taster kun sjakbejsen kontanter. Udlæg
+  uden kunde (`kundeId: ''`, »Udlæg til teamet«) refunderes og faktureres ikke. »Udbetal løn«
+  regner til og med en dato (`tilOgMed` på udbetalingen) og trækker alle udbetalinger fra.
+  Kun sjakbejsen selv kan fjerne sjakbejsen fra `medlemmer`. Sjakbejsen kan betale sig selv.
 - **Gemini-modellen vælges som i Kalorietælleren:** nyeste Flash, nøglen har
   adgang til, med kapløb og helbred pr. model.
 - Emulatorerne kræver Java: `PATH` sættes i npm-scripterne til

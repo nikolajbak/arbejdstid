@@ -30,6 +30,7 @@ const MAKS_BILLEDE = 1_200_000;
 const TEKSTER = {
   afventer: (afsender, antal) => `${afsender} har registreret ${antal} til dig. Tryk for at godkende.`,
   afvist: (afsender, antal) => `${afsender} afviste ${antal} af dine registreringer.`,
+  udbetaling: (afsender) => `${afsender} har udbetalt løn til dig. Tryk for at se den.`,
 };
 
 const noegle = (uid) => 'uid:' + uid;

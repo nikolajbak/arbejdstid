@@ -185,7 +185,8 @@ export function prik(kundeEllerFarve) {
 export const p2 = (n) => String(n).padStart(2, '0');
 export const klokken = (iso) => { const d = new Date(iso); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 export const lokalTid = (dato, tid) => new Date(`${dato}T${tid}`).toISOString();
-export const navnPaa = (liste, id) => liste.find((x) => x.id === id)?.navn ?? '(slettet)';
+// En post uden kunde er et udlæg til teamet.
+export const navnPaa = (liste, id) => (id === '' ? 'Teamet (ingen kunde)' : liste.find((x) => x.id === id)?.navn ?? '(slettet)');
 
 // --- Filer ------------------------------------------------------------------------
 

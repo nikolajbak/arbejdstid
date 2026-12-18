@@ -6,7 +6,7 @@ import { appAdresse } from './konto.js';
 import { meldInvitation } from './push.js';
 import { visProfil } from './profil.js';
 import { migSted, teamSted } from './sky.js';
-import { sjakbejsSektion } from './loen.js';
+import { sjakbejs, sjakbejsSektion } from './loen.js';
 import {
   opretTeam, blivMedlem, inviter, traekTilbage, fjernMedlem, omdoeb, saetMitNavn, hentData, flytData, flytUdvalgt, hentKatalog,
 } from './team.js';
@@ -345,8 +345,9 @@ export function teamSektion() {
     h('div', { class: 'kort' }, medlemmer.map((m) => (m === uid
       ? h('div', { class: 'raekke klikbar', onclick: () => visProfil(m) }, h('span', { class: 'hoved' }, h('span', { class: 'titel' }, personNavn(team, m)), h('span', { class: 'under' }, 'Dig')), ikon('hoejre'))
       : h('div', { class: 'raekke klikbar', onclick: () => visProfil(m) },
-        h('span', { class: 'hoved' }, h('span', { class: 'titel' }, personNavn(team, m)), h('span', { class: 'under' }, 'Se profil')),
-        h('button', {
+        h('span', { class: 'hoved' }, h('span', { class: 'titel' }, personNavn(team, m)), h('span', { class: 'under' }, m === sjakbejs() ? 'Sjakbejs' : 'Se profil')),
+        // Sjakbejsen kan kun selv forlade teamet, så rollen ikke kan overtages.
+        m !== sjakbejs() && h('button', {
           type: 'button',
           class: 'tekstknap',
           onclick: (e) => {

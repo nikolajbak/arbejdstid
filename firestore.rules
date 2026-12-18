@@ -252,6 +252,14 @@ service cloud.firestore {
             && (ny == null || ny in request.resource.data.medlemmer));
       }
 
+      // Kun sjakbejsen selv kan tage sjakbejsen ud af teamet, så rollen ikke kan overtages
+      // ved at fjerne den. Forlader sjakbejsen teamet, kan et andet medlem udpege en ny.
+      function sjakbejsBliver() {
+        let s = resource.data.get('sjakbejs', null);
+        return s == null || s == request.auth.uid || !(s in resource.data.medlemmer)
+          || s in request.resource.data.medlemmer;
+      }
+
       // Kun den, der allerede er sjakbejs, sætter timeløn.
       function loenOk() {
         return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['loen'])
@@ -274,6 +282,7 @@ service cloud.firestore {
           && kunAendret(['navn', 'navne', 'inviterede', 'medlemmer', 'sjakbejs', 'loen'])
           && request.resource.data.medlemmer.toSet().difference(resource.data.medlemmer.toSet()).size() == 0
           && sjakbejsOk()
+          && sjakbejsBliver()
           && loenOk())
         // En inviteret bliver medlem: tilføjer kun sig selv og fjerner kun sin egen invitation.
         || (egenEmail() in resource.data.inviterede
@@ -356,7 +365,9 @@ service cloud.firestore {
         allow read: if medlem();
         allow delete: if sjakbejs();
         allow create, update: if sjakbejs()
-          && felter(['person', 'dato', 'beloeb', 'note'], ['person', 'dato', 'beloeb', 'note'])
+          && felter(['person', 'dato', 'beloeb', 'note'], ['person', 'dato', 'beloeb', 'note', 'tilOgMed'])
+          && (!('tilOgMed' in request.resource.data)
+            || (request.resource.data.tilOgMed is string && request.resource.data.tilOgMed.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
           && request.resource.data.person is string
           // Medlem, tidligere medlem (står stadig i navne) eller uændret ved rettelse.
           && (request.resource.data.person in team().medlemmer
