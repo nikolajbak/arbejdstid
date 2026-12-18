@@ -1,9 +1,9 @@
 // Løn til teamet: sjakbejsen, udbetalinger og hvad hver har til gode (kundens timepris uden moms).
 
-import { dayKey, formatDuration, formatKr, loenOversigt, parseNumber, personNavn } from './core.js';
+import { dayKey, formatDuration, formatKr, loenDetaljer, loenOversigt, parseNumber, personNavn, POST_TYPER, AFRUNDING } from './core.js';
 import { newId } from './store.js';
 import { t, commit, erstat } from './tilstand.js';
-import { h, aabnArk, lukArk, arkTop, besked, chip, felt, ikon } from './ui.js';
+import { h, aabnArk, lukArk, arkTop, besked, chip, felt, ikon, klokken, navnPaa } from './ui.js';
 import { saetSjakbejs } from './team.js';
 import { meld } from './push.js';
 
@@ -31,9 +31,15 @@ const linje = (titel, vaerdi, under) => h('div', { class: 'raekke' },
 const kundeNavn = (id) => t.state.kunder.find((k) => k.id === id)?.navn ?? '(slettet kunde)';
 
 // Hvad beløbet består af: timer pr. kunde og timepris, udlæg og det, der allerede er udbetalt.
-function opdeling(p) {
+// Med klik åbner en kundes linje detaljerne bag den.
+function opdeling(p, { klik = false } = {}) {
   return [
-    p.linjer.map((l) => linje(`${formatDuration(l.ms)} × ${formatKr(l.sats)}`, formatKr(l.kr), kundeNavn(l.kundeId))),
+    p.linjer.map((l) => (klik
+      ? h('button', { type: 'button', class: 'raekke', onclick: () => aabnKundeLoen(p.person, l.kundeId) },
+        h('span', { class: 'hoved' }, h('span', { class: 'titel' }, `${formatDuration(l.ms)} × ${formatKr(l.sats)}`), h('span', { class: 'under' }, kundeNavn(l.kundeId))),
+        h('span', { class: 'tal' }, h('span', { class: 'titel' }, formatKr(l.kr))),
+        ikon('hoejre'))
+      : linje(`${formatDuration(l.ms)} × ${formatKr(l.sats)}`, formatKr(l.kr), kundeNavn(l.kundeId)))),
     !p.linjer.length && linje('Optjent', formatKr(0)),
     linje('Udlæg', `+${formatKr(p.udlaeg)}`, 'Materialer, udstyr og brændstof'),
     linje('Udbetalt', `−${formatKr(p.udbetalt)}`),
@@ -86,7 +92,7 @@ export function aabnPerson(uid) {
     indhold.replaceChildren(h('div', {},
       h('div', { class: 'kort' },
         linje('Timer', formatDuration(p.ms), advarsler(p).join(' · ') || null),
-        opdeling(p),
+        opdeling(p, { klik: true }),
       ),
       p.sidstTilOgMed && h('p', { class: 'hjaelp' }, `Sidst udbetalt for tid til og med ${langDato(p.sidstTilOgMed)}.`),
       p.tilGode <= -0.005 && h('p', { class: 'hjaelp' }, 'Der er betalt for meget. Det trækkes fra ved næste udbetaling.'),
@@ -106,6 +112,44 @@ export function aabnPerson(uid) {
   tegn();
   aabnArk(h('div', { class: 'ark-top' }, h('span'), h('h3', {}, migSelv(uid)),
     h('button', { type: 'button', class: 'tekstknap staerk', onclick: lukArk }, 'Luk')), indhold);
+}
+
+// --- Én kunde for én person ---------------------------------------------------------------
+
+const ugedag = (dag) => { const s = new Date(`${dag}T12:00`).toLocaleDateString('da-DK', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }); return s.charAt(0).toUpperCase() + s.slice(1); };
+const kr2 = (ms, sats) => (ms / 3600000) * sats;
+
+// Personens egen tid for kunden dag for dag (start–slut, faktisk tid, afrunding, rundet tid,
+// timepris og beløb) og personens udlæg på kunden. Tallene er de samme som i lønnen.
+export function aabnKundeLoen(uid, kundeId) {
+  const d = loenDetaljer(t.state.registreringer, t.state.poster, uid, kundeId);
+  const dag = (x) => [
+    h('h3', { class: 'dag' }, h('span', {}, ugedag(x.dag)), h('span', { class: 'tal' }, formatKr(x.kr))),
+    h('div', { class: 'kort' },
+      x.registreringer.map((y) => linje(`${klokken(y.r.start)}–${klokken(y.r.slut)}`, formatKr(kr2(y.ms, y.sats)),
+        [`${formatDuration(y.ms)} × ${formatKr(y.sats)}`, y.r.opgavetypeId && navnPaa(t.state.opgavetyper, y.r.opgavetypeId), y.r.note].filter(Boolean).join(' · '))),
+      x.registreringer.filter((y) => y.tillaeg > 0).map((y) => linje(AFRUNDING, formatKr(kr2(y.tillaeg, y.sats)), `+${formatDuration(y.tillaeg)} × ${formatKr(y.sats)}`)),
+      linje('Dagen i alt', formatKr(x.kr), `${formatDuration(x.faktisk)} faktisk · ${formatDuration(x.rundet)} rundet`)),
+  ];
+  aabnArk(h('div', { class: 'ark-top' }, h('span'), h('h3', {}, kundeNavn(kundeId)),
+    h('button', { type: 'button', class: 'tekstknap staerk', onclick: lukArk }, 'Luk')),
+  h('div', {},
+    h('p', { class: 'hjaelp' }, `${migSelv(uid)}: kun egne registreringer og udlæg på kunden.`),
+    h('div', { class: 'kort' },
+      linje('Faktisk tid', formatDuration(d.faktisk)),
+      linje(AFRUNDING, `+${formatDuration(d.afrunding)}`, 'Pr. dag, mindst 15 min'),
+      linje('Rundet tid', formatDuration(d.rundet)),
+      linje('Optjent', formatKr(d.kr)),
+      linje('Udlæg', `+${formatKr(d.udlaegKr)}`),
+      linje('I alt', formatKr(d.iAlt)),
+    ),
+    d.msAfventer > 0 && h('p', { class: 'hjaelp aaben' }, `${formatDuration(d.msAfventer)} afventer godkendelse og er ikke med.`),
+    d.dage.length ? d.dage.map(dag) : h('p', { class: 'tom' }, 'Ingen godkendt tid på kunden.'),
+    h('div', { class: 'ark-overskrift' }, h('h3', {}, 'Udlæg')),
+    d.udlaeg.length
+      ? h('div', { class: 'kort' }, d.udlaeg.map((x) => linje(POST_TYPER[x.type], formatKr(x.beloeb), [langDato(x.dato), x.note].filter(Boolean).join(' · '))))
+      : h('p', { class: 'tom' }, 'Ingen udlæg på kunden.'),
+  ));
 }
 
 // --- Udbetal løn -----------------------------------------------------------------------
