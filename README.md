@@ -50,16 +50,14 @@ få et overblik og en CSV-fil til fakturering.
   fjerne sjakbejsen). Pengene går altid fra kunden til sjakbejsen og derfra
   til medarbejderen, så i et team taster kun sjakbejsen kontanter fra kunder.
   Kortet **Løn** på Kunder viser, hvad hver har til gode: timer (rundet til
-  kvarter pr. dag som over for kunden) × timeløn, plus personens udlæg, minus
+  kvarter pr. dag som over for kunden) × kundens timepris uden moms, plus
+  personens udlæg, minus
   udbetalinger. Udstyr og andet uden kunde tastes som en udgift med
   **Udlæg til teamet**; det refunderes med lønnen og faktureres ingen kunde.
   Sjakbejsen trykker **Udbetal løn**, vælger hvilken dag tiden er med til og
-  med, ser hvad hver skal have (og hvad der mangler timeløn eller afventer
-  godkendelse) og gemmer alle udbetalinger på én gang; de andre får en
+  med, ser hvad hver skal have (og hvad der afventer godkendelse) og gemmer alle udbetalinger på én gang; de andre får en
   notifikation. Sjakbejsen kan også udbetale til sig selv. Tryk på en person
-  for detaljer, timeløn og udbetalinger.
-  Kundesiden viser løn og dækningsbidrag, når der er sat timeløn. Alle i teamet
-  kan se tallene.
+  for detaljer pr. kunde og udbetalinger. Alle i teamet kan se tallene.
 - **Teams:** tryk på **Mig ▾** øverst for at skifte mellem dine egne data og
   dine teams, se invitationer eller oprette et team. I et team deler I kunder,
   opgaver, poster og saldo, og alle ser alles tid. Under **Hvem**, når du

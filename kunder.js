@@ -7,7 +7,7 @@ import { aabnRegistrering, registreringsRaekke } from './registrering.js';
 import { aabnPost, postRaekke } from './post.js';
 import { redigerKunde } from './indstillinger.js';
 import { opgaveListe } from './opgave.js';
-import { kundeLoen, loenKort } from './loen.js';
+import { loenKort } from './loen.js';
 
 // Den åbne kunde, eller null for listen. Nulstilles ved skift af arbejdssted.
 let valgt = null;
@@ -233,7 +233,6 @@ function kundeSide(id) {
 
     forbrug(id, o.saldo, o.status),
 
-    kundeLoen(id),
 
     sektion('Opgaveliste'),
     opgaveListe(id, !!kunde),
