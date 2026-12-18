@@ -169,7 +169,7 @@ export function saldoer(registreringer, poster, kunder) {
   const laeg = (id, kr) => pr.set(id, (pr.get(id) ?? 0) + kr);
   const tid = dagsTider(registreringer);
   for (const r of registreringer) laeg(r.kundeId, beloebFor(r, tid.get(r), kunder));
-  for (const p of poster) laeg(p.kundeId, postBeloeb(p));
+  for (const p of poster) if (p.kundeId) laeg(p.kundeId, postBeloeb(p));
   return [...pr]
     .filter(([, saldo]) => Math.abs(saldo) >= 0.005)
     .map(([kundeId, saldo]) => ({ kundeId, navn: kunder.find((k) => k.id === kundeId)?.navn ?? '(slettet)', saldo }))
@@ -190,6 +190,7 @@ export function afregning(registreringer, poster, kunder = []) {
   const tider = dagsTider(registreringer);
   for (const r of registreringer) kunde(r.kundeId).linjer.push({ id: r.id, tid: new Date(r.start).getTime(), dag: dayKey(new Date(r.start)), kr: beloebFor(r, tider.get(r), kunder) });
   for (const p of poster) {
+    if (!p.kundeId) continue;
     const kr = postBeloeb(p);
     if (kr < 0) kunde(p.kundeId).kredit -= kr;
     else kunde(p.kundeId).linjer.push({ id: p.id, tid: new Date(`${p.dato}T00:00`).getTime(), dag: p.dato, kr });
@@ -266,8 +267,8 @@ export function kundeOversigt(kundeId, registreringer, poster, opgavetyper, kund
 
 // --- Løn til teamet ------------------------------------------------------------------
 // team.loen er { uid: [{ fra: 'YYYY-MM-DD', kr }] } sorteret efter fra. Sjakbejsen skylder
-// hver person rundet tid × den timeløn, der gjaldt den dag, plus personens udgifter og
-// brændstof, minus kontanter fra kunden i personens hånd og minus udbetalinger.
+// hver person rundet tid × den timeløn, der gjaldt den dag, plus personens udlæg
+// (udgifter og brændstof), minus udbetalinger. Kundens penge går altid til sjakbejsen.
 
 // Timelønnen for uid på dagen, eller null, hvis der ikke var sat en.
 export function loenVed(loen, uid, dag) {
@@ -287,54 +288,64 @@ export function saetLoen(loen, uid, fra, kr) {
   return ny;
 }
 
-// Lønnen for godkendte registreringer: Map registrering → { ms, kr } (kr er null uden løn).
+// Lønnen for registreringer: Map registrering → { ms, sats } (sats er null uden løn).
+// Afventende rundes for sig, som i dagsTider.
 function loenPrReg(team, registreringer) {
-  const regs = godkendte(registreringer).filter((r) => r.person);
+  const regs = registreringer.filter((r) => r.person);
   const tider = dagsTider(regs);
-  return new Map(regs.map((r) => {
-    const ms = tider.get(r);
-    const sats = loenVed(team?.loen, r.person, dayKey(new Date(r.start)));
-    return [r, { ms, kr: sats === null ? null : (ms / TIME_MS) * sats }];
-  }));
+  return new Map(regs.map((r) => [r, { ms: tider.get(r), sats: loenVed(team?.loen, r.person, dayKey(new Date(r.start))) }]));
 }
 
-// Pr. person: { person, ms, msUdenLoen, optjent, udlaeg, kontant, udbetalt, tilGode }.
-// Medlemmerne i teamets rækkefølge, derefter tidligere personer med noget åbent.
-export function loenOversigt(team, registreringer, poster, udbetalinger) {
+// Pr. person: { person, ms, msUdenLoen, msAfventer, linjer, optjent, udlaeg, udbetalt, tilGode, sidstTilOgMed }.
+// tilOgMed (dato eller null): kun tid og udlæg til og med den dag tæller; alle udbetalinger
+// trækkes fra, så ændringer bagud i tiden kommer med ved næste udbetaling.
+// linjer: optjent pr. timeløn, { sats, ms, kr }. Kontanter fra kunder går til sjakbejsen
+// og trækkes ikke fra lønnen. Medlemmerne i teamets rækkefølge, derefter tidligere
+// personer med noget åbent.
+export function loenOversigt(team, registreringer, poster, udbetalinger, tilOgMed = null) {
+  const med = (dag) => !tilOgMed || dag <= tilOgMed;
   const pr = new Map();
   const person = (uid) => {
-    if (!pr.has(uid)) pr.set(uid, { person: uid, ms: 0, msUdenLoen: 0, optjent: 0, udlaeg: 0, kontant: 0, udbetalt: 0, tilGode: 0 });
+    if (!pr.has(uid)) pr.set(uid, { person: uid, ms: 0, msUdenLoen: 0, msAfventer: 0, linjer: new Map(), optjent: 0, udlaeg: 0, udbetalt: 0, tilGode: 0, sidstTilOgMed: null });
     return pr.get(uid);
   };
   for (const uid of team?.medlemmer ?? []) person(uid);
-  for (const [r, { ms, kr }] of loenPrReg(team, registreringer)) {
+  for (const [r, { ms, sats }] of loenPrReg(team, registreringer.filter((r) => med(dayKey(new Date(r.start)))))) {
     const p = person(r.person);
+    if (r.afventer) { p.msAfventer += ms; continue; }
     p.ms += ms;
-    if (kr === null) p.msUdenLoen += ms;
-    else p.optjent += kr;
+    if (sats === null) { p.msUdenLoen += ms; continue; }
+    const kr = (ms / TIME_MS) * sats;
+    p.optjent += kr;
+    const l = p.linjer.get(sats) ?? { sats, ms: 0, kr: 0 };
+    l.ms += ms;
+    l.kr += kr;
+    p.linjer.set(sats, l);
   }
   for (const x of godkendte(poster)) {
-    if (!x.person) continue;
-    if (x.type === 'udgift' || x.type === 'braendstof') person(x.person).udlaeg += x.beloeb;
-    else if (x.type === 'kontant') person(x.person).kontant += x.beloeb;
+    if (x.person && (x.type === 'udgift' || x.type === 'braendstof') && med(x.dato)) person(x.person).udlaeg += x.beloeb;
   }
-  for (const u of udbetalinger ?? []) person(u.person).udbetalt += u.beloeb;
+  for (const u of udbetalinger ?? []) {
+    const p = person(u.person);
+    p.udbetalt += u.beloeb;
+    if (u.tilOgMed && (!p.sidstTilOgMed || u.tilOgMed > p.sidstTilOgMed)) p.sidstTilOgMed = u.tilOgMed;
+  }
   const medlem = new Set(team?.medlemmer ?? []);
   return [...pr.values()]
-    .map((p) => ({ ...p, tilGode: p.optjent + p.udlaeg - p.kontant - p.udbetalt }))
+    .map((p) => ({ ...p, linjer: [...p.linjer.values()], tilGode: p.optjent + p.udlaeg - p.udbetalt }))
     .filter((p) => medlem.has(p.person) || Math.abs(p.tilGode) >= 0.005);
 }
 
 // Kundens tid til kundens timepris (uden moms) minus løn for samme tid.
 export function daekningsbidrag(kundeId, registreringer, team, kunder = []) {
-  const regs = registreringer.filter((r) => r.kundeId === kundeId);
+  const regs = godkendte(registreringer).filter((r) => r.kundeId === kundeId);
   let tidKr = 0;
   let loen = 0;
   let msUdenLoen = 0;
-  for (const [r, { ms, kr }] of loenPrReg(team, regs)) {
+  for (const [r, { ms, sats }] of loenPrReg(team, regs)) {
     tidKr += beloebFor(r, ms, []);
-    if (kr === null) msUdenLoen += ms;
-    else loen += kr;
+    if (sats === null) msUdenLoen += ms;
+    else loen += (ms / TIME_MS) * sats;
   }
   return { tidKr, loen, bidrag: tidKr - loen, msUdenLoen };
 }
@@ -410,7 +421,9 @@ export function groupByDay(entries) {
   return [...dage.values()];
 }
 
-const navnPaa = (liste, id) => liste.find((x) => x.id === id)?.navn ?? '(slettet)';
+// En post uden kunde er et udlæg til teamet (fx udstyr); den faktureres ingen.
+export const UDEN_KUNDE = 'Teamet (ingen kunde)';
+const navnPaa = (liste, id) => (id === '' ? UDEN_KUNDE : liste.find((x) => x.id === id)?.navn ?? '(slettet)');
 const efterNavn = (a, b) => a.navn.localeCompare(b.navn, 'da');
 
 export const UDEN_OPGAVE = 'Uden opgave';

@@ -658,3 +658,9 @@ details.folder[open] > :not(summary) { animation: fold-ud 260ms var(--ud); }
 .satser { display: grid; gap: 8px; }
 .sats { display: grid; gap: 10px; padding: 12px; }
 .sats .tekstknap { justify-self: start; }
+
+/* Afkrydsning i en række, fx hvem der skal have løn. */
+.raekke > input[type="checkbox"] { width: 22px; height: 22px; margin: 0 12px 0 0; flex: none; }
+/* Advarsler i »Udbetal løn« skal kunne læses helt, så de brydes over flere linjer. */
+.udbetal-liste { min-width: 0; }
+.udbetal-liste .raekke .under { white-space: normal; }

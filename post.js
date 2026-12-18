@@ -7,6 +7,15 @@ import { h, aabnArk, lukArk, arkTop, chip, felt, ikon, prik, navnPaa, afregnetMa
 import { komprimer } from './billede.js';
 import { kanLaese, laesKvittering } from './kvittering.js';
 import { aabnVaelger } from './vaelger.js';
+import { erSjakbejs, sjakbejs } from './loen.js';
+
+// I et team går kundens penge til sjakbejsen, så kun sjakbejsen taster kontanter fra kunder
+// (eller alle, når teamet ingen sjakbejs har).
+const kanKontant = () => !t.team || !sjakbejs() || erSjakbejs();
+// Udlæg, der ikke hører til en kunde (fx udstyr), refunderes med lønnen. Kun i teams.
+const kanUdenKunde = (type) => !!t.team && (type === 'udgift' || type === 'braendstof');
+// Kontanter og betalinger er kundens penge til teamet, ikke en persons udlæg.
+const harPerson = (type) => type !== 'betaling' && type !== 'kontant';
 
 const kr = (n) => String(n).replace('.', ',');
 
@@ -40,7 +49,8 @@ export function aabnPost(post, forvalg = {}) {
   const ny = !post;
   const valg = {
     type: post?.type ?? forvalg.type ?? 'udgift',
-    kundeId: post?.kundeId ?? forvalg.kundeId ?? '',
+    // null: ikke valgt endnu. '': udlæg til teamet uden kunde.
+    kundeId: post?.kundeId ?? forvalg.kundeId ?? null,
     // Kun i et team: hvem der har afholdt udgiften. Én person, ellers tæller den flere gange.
     person: t.team ? (post?.person ?? t.bruger.uid) : null,
   };
@@ -108,16 +118,20 @@ export function aabnPost(post, forvalg = {}) {
   function tegnTyper() {
     titel.textContent = POST_TYPER[valg.type];
     momsFelt.hidden = valg.type === 'betaling';
-    typer.replaceChildren(...Object.entries(POST_TYPER).map(([type, navn]) => chip(navn, {
-      valgt: type === valg.type,
-      onclick: () => { valg.type = type; tegnTyper(); },
-    })));
+    if (valg.kundeId === '' && !kanUdenKunde(valg.type)) valg.kundeId = null;
+    typer.replaceChildren(...Object.entries(POST_TYPER)
+      .filter(([type]) => type !== 'kontant' || kanKontant() || post?.type === 'kontant')
+      .map(([type, navn]) => chip(navn, {
+        valgt: type === valg.type,
+        onclick: () => { valg.type = type; tegnTyper(); },
+      })));
     tegnHvem();
+    tegnKunde();
   }
 
   // En betaling er kundens, ikke en persons, så Hvem forsvinder ved Betaling.
   function tegnHvem() {
-    hvem.hidden = !valg.person || valg.type === 'betaling';
+    hvem.hidden = !valg.person || !harPerson(valg.type);
     if (hvem.hidden) return hvem.replaceChildren();
     const uid = t.bruger.uid;
     // Man selv først, så de andre efter navn, som i vælgeren. En fjernet person på en gammel post vises også.
@@ -134,15 +148,22 @@ export function aabnPost(post, forvalg = {}) {
 
   function tegnKunde() {
     const kunde = kundePaa(valg.kundeId);
-    kundeRaekke.replaceChildren(h('button', {
+    // replaceChildren viser false som tekst; derfor filtreres de valgfrie rækker fra.
+    kundeRaekke.replaceChildren(...[h('button', {
       type: 'button',
       class: 'raekke',
       onclick: () => aabnVaelger({ kundeId: valg.kundeId, knap: 'Vælg', udenOpgave: true }, (v) => { valg.kundeId = v.kundeId; tegnKunde(); }),
     },
     valg.kundeId ? prik(kunde ?? { id: valg.kundeId }) : null,
     h('span', { class: 'hoved' }, h('span', { class: 'under' }, 'Kunde'),
-      h('span', { class: 'titel' }, valg.kundeId ? navnPaa(t.state.kunder, valg.kundeId) : 'Vælg kunde')),
-    ikon('hoejre')));
+      h('span', { class: 'titel' }, valg.kundeId !== null ? navnPaa(t.state.kunder, valg.kundeId) : 'Vælg kunde')),
+    ikon('hoejre')),
+    kanUdenKunde(valg.type) && valg.kundeId !== '' && h('button', {
+      type: 'button',
+      class: 'raekke',
+      onclick: () => { valg.kundeId = ''; tegnKunde(); },
+    }, h('span', { class: 'hoved' }, h('span', { class: 'titel' }, 'Udlæg til teamet'),
+      h('span', { class: 'under' }, 'Fx udstyr. Refunderes med lønnen og faktureres ingen kunde.')))].filter(Boolean));
   }
 
   function tegnBilag(tekst) {
@@ -167,7 +188,7 @@ export function aabnPost(post, forvalg = {}) {
   function gem(e) {
     e.preventDefault();
     fejl.textContent = '';
-    if (!valg.kundeId) return (fejl.textContent = 'Vælg en kunde');
+    if (valg.kundeId === null || (valg.kundeId === '' && !kanUdenKunde(valg.type))) return (fejl.textContent = 'Vælg en kunde');
     if (!dato.value) return (fejl.textContent = 'Vælg en dato');
     const b = parseNumber(beloeb.value);
     if (b === null || b <= 0) return (fejl.textContent = 'Skriv et beløb over 0, fx 1250 eller 1.250,00');
@@ -176,8 +197,8 @@ export function aabnPost(post, forvalg = {}) {
     if (m === null || m < 0 || m > b) return (fejl.textContent = 'Momsen skal være et tal mellem 0 og beløbet');
     const data = { kundeId: valg.kundeId, type: valg.type, dato: dato.value, beloeb: b, note: note.value.trim(),
       bilag: bilag.hentet ? !!bilag.billede : !!post?.bilag, ...(m > 0 && { moms: m }) };
-    // En betaling har ingen person; en udgift for en anden venter på dennes godkendelse.
-    const person = valg.person && valg.type !== 'betaling' ? { person: valg.person } : {};
+    // Kontanter og betalinger har ingen person; en udgift for en anden venter på dennes godkendelse.
+    const person = valg.person && harPerson(valg.type) ? { person: valg.person } : {};
     const id = post?.id ?? newId();
     if (bilag.aendret) {
       if (bilag.billede) t.sky.gemBilag(id, bilag.billede);
@@ -202,7 +223,6 @@ export function aabnPost(post, forvalg = {}) {
   }
 
   tegnTyper();
-  tegnKunde();
   if (bilag.hentet) tegnBilag();
   else {
     tegnBilag('Henter billede …');
@@ -245,7 +265,8 @@ export function aabnTilfoej(aabnTid) {
     arkTop('Tilføj'),
     h('div', { class: 'kort' },
       valg('Tid', aabnTid),
-      ...Object.entries(POST_TYPER).map(([type, navn]) => valg(navn, () => aabnPost(null, { type }))),
+      ...Object.entries(POST_TYPER).filter(([type]) => type !== 'kontant' || kanKontant())
+        .map(([type, navn]) => valg(navn, () => aabnPost(null, { type }))),
     ),
   );
 }

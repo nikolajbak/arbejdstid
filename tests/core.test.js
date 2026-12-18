@@ -1123,7 +1123,7 @@ test('markeringer: ikke klar, før alle teams har svaret', () => {
 
 // --- Løn til teamet ------------------------------------------------------------------
 
-import { loenVed, loenOversigt, daekningsbidrag, saetLoen, forskel as forskelL } from '../core.js';
+import { loenVed, loenOversigt, daekningsbidrag, saetLoen, forskel as forskelL, saldoer as saldoerL, afregning as afregningL, toCSV as toCSVL } from '../core.js';
 
 const lReg = (id, person, start, slut, extra = {}) => ({ id, kundeId: 'k1', opgavetypeId: '', start, slut, timepris: 500, note: '', person, ...extra });
 const lTeam = { medlemmer: ['a', 'b'], loen: { a: [{ fra: '2026-11-01', kr: 200 }, { fra: '2026-11-10', kr: 250 }] } };
@@ -1137,7 +1137,7 @@ test('loenVed giver seneste trin med fra på eller før dagen', () => {
   assert.equal(loenVed(undefined, 'a', '2026-11-10'), null);
 });
 
-test('loenOversigt: rundet tid × løn + udlæg − kontant − udbetalt', () => {
+test('loenOversigt: rundet tid × løn + udlæg − udbetalt; kontanter fra kunder trækkes ikke fra', () => {
   const regs = [lReg('r1', 'a', '2026-11-03T08:00:00', '2026-11-03T09:10:00')];
   const poster = [
     { id: 'p1', kundeId: 'k1', type: 'udgift', dato: '2026-11-03', beloeb: 100, note: '', person: 'a' },
@@ -1147,7 +1147,8 @@ test('loenOversigt: rundet tid × løn + udlæg − kontant − udbetalt', () =>
   ];
   const udb = [{ id: 'u1', person: 'a', dato: '2026-11-05', beloeb: 200, note: '' }];
   const [a, b] = loenOversigt(lTeam, regs, poster, udb);
-  assert.deepEqual(a, { person: 'a', ms: 75 * 60000, msUdenLoen: 0, optjent: 250, udlaeg: 150, kontant: 30, udbetalt: 200, tilGode: 170 });
+  assert.deepEqual(a, { person: 'a', ms: 75 * 60000, msUdenLoen: 0, msAfventer: 0, linjer: [{ sats: 200, ms: 75 * 60000, kr: 250 }],
+    optjent: 250, udlaeg: 150, udbetalt: 200, tilGode: 200, sidstTilOgMed: null });
   assert.equal(b.person, 'b');
   assert.equal(b.tilGode, 0);
 });
@@ -1163,6 +1164,37 @@ test('loenOversigt: afventende tæller ikke, og lønskift gælder fra datoen', (
   assert.equal(a.optjent, 450);
   assert.equal(a.udlaeg, 0);
   assert.equal(a.ms, 2 * 3600000);
+  assert.equal(a.msAfventer, 3600000);
+  assert.deepEqual(a.linjer, [{ sats: 200, ms: 3600000, kr: 200 }, { sats: 250, ms: 3600000, kr: 250 }]);
+});
+
+test('loenOversigt: til og med en dato tæller kun tid og udlæg til da, men alle udbetalinger', () => {
+  const regs = [
+    lReg('r1', 'a', '2026-11-03T08:00:00', '2026-11-03T09:00:00'),
+    lReg('r2', 'a', '2026-11-20T08:00:00', '2026-11-20T09:00:00'),
+  ];
+  const poster = [
+    { id: 'p1', kundeId: '', type: 'udgift', dato: '2026-11-04', beloeb: 100, note: 'Boremaskine', person: 'a' },
+    { id: 'p2', kundeId: 'k1', type: 'udgift', dato: '2026-11-21', beloeb: 40, note: '', person: 'a' },
+  ];
+  const udb = [
+    { id: 'u1', person: 'a', dato: '2026-11-05', beloeb: 250, note: '', tilOgMed: '2026-11-04' },
+    { id: 'u2', person: 'a', dato: '2026-11-25', beloeb: 10, note: '' },
+  ];
+  const [a] = loenOversigt(lTeam, regs, poster, udb, '2026-11-15');
+  assert.equal(a.optjent, 200);
+  assert.equal(a.udlaeg, 100);
+  assert.equal(a.udbetalt, 260);
+  assert.equal(a.tilGode, 40);
+  assert.equal(a.sidstTilOgMed, '2026-11-04');
+  assert.equal(loenOversigt(lTeam, regs, poster, udb)[0].tilGode, 200 + 250 + 140 - 260);
+});
+
+test('saldoer, afregning og CSV: et udlæg uden kunde er teamets og faktureres ingen', () => {
+  const p = { id: 'p1', kundeId: '', type: 'udgift', dato: '2026-11-04', beloeb: 100, note: '', person: 'a' };
+  assert.deepEqual(saldoerL([], [p], []), []);
+  assert.equal(afregningL([], [p], []).status.size, 0);
+  assert.match(toCSVL([], [], [], [p]), /Teamet \(ingen kunde\)/);
 });
 
 test('loenOversigt: tid uden løn tæller 0 kr og vises for sig', () => {

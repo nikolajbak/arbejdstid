@@ -5,6 +5,7 @@ import { newId } from './store.js';
 import { t, commit, erstat } from './tilstand.js';
 import { h, aabnArk, lukArk, arkTop, besked, chip, felt, ikon } from './ui.js';
 import { saetSjakbejs, saetTeamLoen } from './team.js';
+import { meld } from './push.js';
 
 const kr = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
 const iDag = () => dayKey(new Date());
@@ -16,10 +17,33 @@ const langDato = (dag) => new Date(`${dag}T12:00`).toLocaleDateString('da-DK', {
 export const sjakbejs = () => (t.team?.sjakbejs && t.team.medlemmer.includes(t.team.sjakbejs) ? t.team.sjakbejs : null);
 export const erSjakbejs = () => !!t.team && sjakbejs() === t.bruger.uid;
 
-const oversigt = () => loenOversigt(t.team, t.state.registreringer, t.state.poster, t.state.udbetalinger ?? []);
-const tilGodeTekst = (n) => (n >= 0.005 ? 'Til gode' : n <= -0.005 ? 'Skylder sjakbejsen' : 'Afregnet');
+const oversigt = (tilOgMed = null) => loenOversigt(t.team, t.state.registreringer, t.state.poster, t.state.udbetalinger ?? [], tilOgMed);
+const tilGodeTekst = (n) => (n >= 0.005 ? 'Til gode' : n <= -0.005 ? 'Betalt for meget' : 'Afregnet');
+const iGaar = () => { const d = new Date(); d.setDate(d.getDate() - 1); return dayKey(d); };
+const TOM = { ms: 0, msUdenLoen: 0, msAfventer: 0, linjer: [], optjent: 0, udlaeg: 0, udbetalt: 0, tilGode: 0, sidstTilOgMed: null };
 
 const fejlTekst = (err) => (err?.code === 'permission-denied' ? 'Det må kun sjakbejsen' : 'Det kunne ikke gemmes. Prøv igen.');
+
+const linje = (titel, vaerdi, under) => h('div', { class: 'raekke' },
+  h('span', { class: 'hoved' }, h('span', { class: 'titel' }, titel), under && h('span', { class: 'under' }, under)),
+  h('span', { class: 'tal' }, h('span', { class: 'titel' }, vaerdi)));
+
+// Hvad beløbet består af: timer pr. timeløn, udlæg og det, der allerede er udbetalt.
+function opdeling(p) {
+  return [
+    p.linjer.map((l) => linje(`${formatDuration(l.ms)} × ${formatKr(l.sats)}`, formatKr(l.kr), 'Timer × timeløn')),
+    !p.linjer.length && linje('Optjent', formatKr(0)),
+    linje('Udlæg', `+${formatKr(p.udlaeg)}`, 'Materialer, udstyr og brændstof'),
+    linje('Udbetalt', `−${formatKr(p.udbetalt)}`),
+    linje(tilGodeTekst(p.tilGode), formatKr(Math.abs(p.tilGode))),
+  ];
+}
+
+// Det, der ikke er med i beløbet.
+const advarsler = (p) => [
+  p.msUdenLoen > 0 && `${formatDuration(p.msUdenLoen)} uden timeløn`,
+  p.msAfventer > 0 && `${formatDuration(p.msAfventer)} afventer godkendelse`,
+].filter(Boolean);
 
 // --- Kortet på Kunder-fanen ----------------------------------------------------------
 
@@ -38,12 +62,14 @@ export function loenKort() {
       personer.map((p) => h('button', { class: 'raekke', onclick: () => aabnPerson(p.person) },
         h('span', { class: 'hoved' },
           h('span', { class: 'titel' }, migSelv(p.person)),
-          h('span', { class: 'under' }, `${formatDuration(p.ms)} timer`, p.msUdenLoen > 0 && h('span', { class: 'aaben' }, ` · ${formatDuration(p.msUdenLoen)} uden timeløn`))),
+          h('span', { class: 'under' }, `${formatDuration(p.ms)} timer`, advarsler(p).length > 0 && h('span', { class: 'aaben' }, ` · ${advarsler(p).join(' · ')}`))),
         h('span', { class: 'tal' },
           Math.abs(p.tilGode) >= 0.005 && h('span', { class: 'titel' }, formatKr(Math.abs(p.tilGode))),
           h('span', { class: 'under' }, Math.abs(p.tilGode) < 0.005 && p.msUdenLoen > 0 ? 'Mangler timeløn' : tilGodeTekst(p.tilGode))),
         ikon('hoejre'))),
     ),
+    erSjakbejs() && iAlt >= 0.005 && h('div', { class: 'knapper' },
+      h('button', { type: 'button', class: 'knap', onclick: () => aabnUdbetalLoen() }, 'Udbetal løn')),
   ];
 }
 
@@ -52,33 +78,29 @@ export function loenKort() {
 export function aabnPerson(uid) {
   const indhold = h('div');
   const tegn = () => {
-    const p = oversigt().find((x) => x.person === uid) ?? { ms: 0, msUdenLoen: 0, optjent: 0, udlaeg: 0, kontant: 0, udbetalt: 0, tilGode: 0 };
+    const p = oversigt().find((x) => x.person === uid) ?? { person: uid, ...TOM };
     const sats = loenVed(t.team.loen, uid, iDag());
-    const linje = (titel, vaerdi, under) => h('div', { class: 'raekke' },
-      h('span', { class: 'hoved' }, h('span', { class: 'titel' }, titel), under && h('span', { class: 'under' }, under)),
-      h('span', { class: 'tal' }, h('span', { class: 'titel' }, vaerdi)));
     const udb = (t.state.udbetalinger ?? []).filter((u) => u.person === uid).sort((a, b) => (a.dato < b.dato ? 1 : -1));
     const trin = [...(t.team.loen?.[uid] ?? [])].reverse();
     const sj = erSjakbejs();
     // h() springer false over og folder lister ud; det gør replaceChildren ikke.
     indhold.replaceChildren(h('div', {},
       h('div', { class: 'kort' },
-        linje('Timer', formatDuration(p.ms), p.msUdenLoen > 0 ? `${formatDuration(p.msUdenLoen)} uden timeløn` : null),
+        linje('Timer', formatDuration(p.ms), advarsler(p).join(' · ') || null),
         linje('Timeløn nu', sats === null ? 'Ikke sat' : `${formatKr(sats)}/t`),
-        linje('Optjent', formatKr(p.optjent)),
-        linje('Udlæg', `+${formatKr(p.udlaeg)}`, 'Udgifter og brændstof'),
-        linje('Kontanter fra kunder', `−${formatKr(p.kontant)}`),
-        linje('Udbetalt', `−${formatKr(p.udbetalt)}`),
-        linje(tilGodeTekst(p.tilGode), formatKr(Math.abs(p.tilGode))),
+        opdeling(p),
       ),
+      p.sidstTilOgMed && h('p', { class: 'hjaelp' }, `Sidst udbetalt for tid til og med ${langDato(p.sidstTilOgMed)}.`),
+      p.tilGode <= -0.005 && h('p', { class: 'hjaelp' }, 'Der er betalt for meget. Det trækkes fra ved næste udbetaling.'),
       sj && h('div', { class: 'knapper' },
-        h('button', { type: 'button', class: 'knap', onclick: () => aabnUdbetaling(null, { person: uid, beloeb: p.tilGode > 0 ? p.tilGode : undefined }, tegn) }, 'Registrér udbetaling'),
+        h('button', { type: 'button', class: 'knap', onclick: () => aabnUdbetalLoen({ kun: uid, efter: tegn }) }, 'Udbetal løn'),
         h('button', { type: 'button', class: 'knap sekundaer', onclick: () => aabnTimeloen(uid, tegn) }, 'Sæt timeløn')),
-      !sj && h('p', { class: 'hjaelp' }, sjakbejs() ? `Kun ${navn(sjakbejs())} kan sætte timeløn og registrere udbetalinger.` : 'Teamet har ingen sjakbejs. Vælg en under Indstillinger → Team.'),
+      !sj && h('p', { class: 'hjaelp' }, sjakbejs() ? `Kun ${navn(sjakbejs())} kan sætte timeløn og udbetale løn.` : 'Teamet har ingen sjakbejs. Vælg en under Indstillinger → Team.'),
       h('div', { class: 'ark-overskrift' }, h('h3', {}, 'Udbetalinger')),
       udb.length
-        ? h('div', { class: 'kort' }, udb.map((u) => h(sj ? 'button' : 'div', { class: 'raekke', type: sj ? 'button' : null, onclick: sj ? () => aabnUdbetaling(u, {}, tegn) : null },
-          h('span', { class: 'hoved' }, h('span', { class: 'titel' }, langDato(u.dato)), u.note && h('span', { class: 'under' }, u.note)),
+        ? h('div', { class: 'kort' }, udb.map((u) => h(sj ? 'button' : 'div', { class: 'raekke', type: sj ? 'button' : null, onclick: sj ? () => aabnUdbetaling(u, tegn) : null },
+          h('span', { class: 'hoved' }, h('span', { class: 'titel' }, langDato(u.dato)),
+            (u.tilOgMed || u.note) && h('span', { class: 'under' }, [u.tilOgMed && `For tid til og med ${langDato(u.tilOgMed)}`, u.note].filter(Boolean).join(' · '))),
           h('span', { class: 'tal' }, h('span', { class: 'titel' }, formatKr(u.beloeb))))))
         : h('p', { class: 'tom' }, 'Ingen udbetalinger endnu.'),
       trin.length > 0 && [
@@ -92,20 +114,91 @@ export function aabnPerson(uid) {
     h('button', { type: 'button', class: 'tekstknap staerk', onclick: lukArk }, 'Luk')), indhold);
 }
 
-// --- Udbetaling ------------------------------------------------------------------------
+// --- Udbetal løn -----------------------------------------------------------------------
 
-// forslag: { person, beloeb } for en ny. efter: kaldes, når den er gemt eller slettet.
-export function aabnUdbetaling(u, forslag = {}, efter = () => {}) {
-  const ny = !u;
-  const valg = { person: u?.person ?? forslag.person ?? t.team.medlemmer[0] };
-  const dato = h('input', { type: 'date', value: u?.dato ?? iDag(), 'aria-label': 'Dato' });
-  const startBeloeb = u?.beloeb ?? forslag.beloeb;
-  const beloeb = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: 'fx 5000', value: startBeloeb ? kr(startBeloeb) : '' });
-  const note = h('textarea', { value: u?.note ?? '', placeholder: 'Valgfri, fx MobilePay eller bankoverførsel' });
+// Sjakbejsen betaler alle med noget til gode til og med en dato, eller kun én person (kun).
+// Én udbetaling pr. afkrydset person; hver får en notifikation.
+export function aabnUdbetalLoen({ kun = null, efter = () => {} } = {}) {
+  const tilOgMed = h('input', { type: 'date', value: iGaar(), max: iDag(), 'aria-label': 'Til og med' });
+  const dato = h('input', { type: 'date', value: iDag(), 'aria-label': 'Betalt den' });
+  const note = h('textarea', { placeholder: 'Valgfri, fx MobilePay eller bankoverførsel' });
   const fejl = h('p', { class: 'fejl' });
-  const hvem = h('div', { class: 'chips' });
-  const tegnHvem = () => hvem.replaceChildren(...[...new Set([...t.team.medlemmer, valg.person])].map((p) =>
-    chip(migSelv(p), { valgt: p === valg.person, onclick: () => { valg.person = p; tegnHvem(); } })));
+  const liste = h('div', { class: 'udbetal-liste' });
+  // Pr. person: { med, beloeb (input) }. Bevares, når datoen skifter, hvis brugeren har rettet.
+  const valg = new Map();
+
+  function tegnListe() {
+    const personer = oversigt(tilOgMed.value || null)
+      .filter((p) => (kun ? p.person === kun : p.tilGode >= 0.005));
+    if (kun && !personer.length) personer.push({ person: kun, ...TOM });
+    const foer = new Map(valg);
+    valg.clear();
+    liste.replaceChildren(...(personer.length ? personer.map((p) => {
+      const gl = foer.get(p.person);
+      const forslag = p.tilGode >= 0.005 ? kr(p.tilGode) : '';
+      const beloeb = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: 'fx 5000', value: gl?.rettet ? gl.beloeb.value : forslag });
+      const med = h('input', { type: 'checkbox', checked: gl ? gl.med.checked : true, 'aria-label': `Betal ${navn(p.person)}` });
+      const v = { med, beloeb, rettet: !!gl?.rettet };
+      beloeb.addEventListener('input', () => { v.rettet = true; });
+      valg.set(p.person, v);
+      const dobbelt = (t.state.udbetalinger ?? []).some((u) => u.person === p.person && u.tilOgMed && u.tilOgMed === tilOgMed.value);
+      const noter = [...advarsler(p).map((x) => `${x} (ikke med)`), dobbelt && 'Allerede udbetalt til og med denne dato'].filter(Boolean);
+      return h('div', { class: 'kort' },
+        h('label', { class: 'raekke' }, med,
+          h('span', { class: 'hoved' }, h('span', { class: 'titel' }, migSelv(p.person)),
+            noter.length > 0 && h('span', { class: 'under aaben' }, noter.join(' · '))),
+          h('span', { class: 'tal' }, h('span', { class: 'titel' }, formatKr(Math.max(0, p.tilGode))))),
+        h('details', {}, h('summary', { class: 'raekke' }, h('span', { class: 'hoved' }, h('span', { class: 'under' }, 'Se hvad beløbet består af'))), opdeling(p)),
+        felt('Beløb i kr', beloeb),
+        p.msUdenLoen > 0 && h('button', { type: 'button', class: 'tekstknap', onclick: () => aabnTimeloen(p.person, () => aabnUdbetalLoen({ kun, efter })) }, 'Sæt timeløn'),
+      );
+    }) : [h('p', { class: 'tom' }, 'Ingen har noget til gode til og med datoen.')]));
+  }
+  tilOgMed.addEventListener('change', tegnListe);
+
+  function gem(e) {
+    e.preventDefault();
+    fejl.textContent = '';
+    if (!erSjakbejs()) return (fejl.textContent = 'Det må kun sjakbejsen');
+    if (!tilOgMed.value || !dato.value) return (fejl.textContent = 'Vælg datoerne');
+    const nye = [];
+    for (const [person, v] of valg) {
+      if (!v.med.checked) continue;
+      const b = parseNumber(v.beloeb.value);
+      if (b === null || b <= 0) return (fejl.textContent = `Skriv et beløb over 0 til ${navn(person)}, eller fjern fluebenet`);
+      nye.push({ id: newId(), person, dato: dato.value, beloeb: b, note: note.value.trim(), tilOgMed: tilOgMed.value });
+    }
+    if (!nye.length) return (fejl.textContent = 'Vælg mindst én person');
+    t.state.udbetalinger ??= [];
+    for (const u of nye) erstat('udbetalinger', u);
+    lukArk();
+    commit();
+    meld(nye.filter((u) => u.person !== t.bruger.uid).map((u) => ({ til: u.person, slags: 'udbetaling', antal: 1 })));
+    efter();
+    const sum = nye.reduce((n, u) => n + u.beloeb, 0);
+    besked(nye.length === 1 ? `${formatKr(sum)} udbetalt til ${navn(nye[0].person)}` : `Løn til ${nye.length} personer registreret, ${formatKr(sum)}`);
+  }
+
+  tegnListe();
+  aabnArk(h('form', { onsubmit: gem },
+    arkTop(kun ? `Udbetal til ${navn(kun)}` : 'Udbetal løn', h('button', { type: 'submit', class: 'tekstknap staerk' }, 'Gem')),
+    h('div', { class: 'kort' },
+      h('div', { class: 'raekke tidsfelter' }, h('span', { class: 'hoved' }, 'For tid til og med'), tilOgMed),
+      h('div', { class: 'raekke tidsfelter' }, h('span', { class: 'hoved' }, 'Betalt den'), dato)),
+    h('p', { class: 'hjaelp' }, 'Kun godkendt tid og udlæg til og med datoen er med. Det, der er udbetalt før, er trukket fra.'),
+    liste,
+    felt('Note', note),
+    fejl,
+  ));
+}
+
+// --- Ret en udbetaling -----------------------------------------------------------------
+
+export function aabnUdbetaling(u, efter = () => {}) {
+  const dato = h('input', { type: 'date', value: u.dato, 'aria-label': 'Betalt den' });
+  const beloeb = h('input', { inputmode: 'decimal', autocomplete: 'off', value: kr(u.beloeb) });
+  const note = h('textarea', { value: u.note ?? '', placeholder: 'Valgfri, fx MobilePay eller bankoverførsel' });
+  const fejl = h('p', { class: 'fejl' });
 
   function gem(e) {
     e.preventDefault();
@@ -114,13 +207,10 @@ export function aabnUdbetaling(u, forslag = {}, efter = () => {}) {
     if (!dato.value) return (fejl.textContent = 'Vælg en dato');
     const b = parseNumber(beloeb.value);
     if (b === null || b <= 0) return (fejl.textContent = 'Skriv et beløb over 0, fx 5000 eller 5.000,00');
-    const data = { id: u?.id ?? newId(), person: valg.person, dato: dato.value, beloeb: b, note: note.value.trim() };
-    t.state.udbetalinger ??= [];
-    erstat('udbetalinger', data);
+    erstat('udbetalinger', { ...u, dato: dato.value, beloeb: b, note: note.value.trim() });
     lukArk();
     commit();
     efter();
-    if (ny) besked(`Udbetaling til ${navn(valg.person)} registreret`);
   }
 
   function slet() {
@@ -131,16 +221,14 @@ export function aabnUdbetaling(u, forslag = {}, efter = () => {}) {
     efter();
   }
 
-  tegnHvem();
   aabnArk(h('form', { onsubmit: gem },
-    arkTop(ny ? 'Udbetaling' : 'Ret udbetaling', h('button', { type: 'submit', class: 'tekstknap staerk' }, 'Gem')),
-    h('div', { class: 'ark-overskrift' }, h('h3', {}, 'Til')),
-    hvem,
-    h('div', { class: 'kort' }, h('div', { class: 'raekke tidsfelter' }, h('span', { class: 'hoved' }, 'Dato'), dato)),
+    arkTop(`Udbetaling til ${navn(u.person)}`, h('button', { type: 'submit', class: 'tekstknap staerk' }, 'Gem')),
+    u.tilOgMed && h('p', { class: 'hjaelp' }, `For tid til og med ${langDato(u.tilOgMed)}.`),
+    h('div', { class: 'kort' }, h('div', { class: 'raekke tidsfelter' }, h('span', { class: 'hoved' }, 'Betalt den'), dato)),
     felt('Beløb i kr', beloeb),
     felt('Note', note),
     fejl,
-    !ny && h('button', { class: 'knap fare', type: 'button', onclick: slet }, 'Slet udbetalingen'),
+    h('button', { class: 'knap fare', type: 'button', onclick: slet }, 'Slet udbetalingen'),
   ));
 }
 
